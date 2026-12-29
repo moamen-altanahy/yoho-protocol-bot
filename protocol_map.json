@@ -1,0 +1,42 @@
+{
+  "_comment": "Map logical operations to the real wire values. Fill these in from your own capture of the YoHo client. Everything here is data-driven, no code changes needed.",
+  "framing": {
+    "magic": "5948",
+    "version": 1
+  },
+  "opcodes": {
+    "hello": 16,
+    "hello_ack": 17,
+    "login": 32,
+    "login_ack": 33,
+    "room_list": 48,
+    "room_list_ack": 49,
+    "room_join": 64,
+    "room_join_ack": 65,
+    "room_leave": 66,
+    "room_leave_ack": 67,
+    "ping": 112,
+    "pong": 113,
+    "event": 128,
+    "error": 255
+  },
+  "fields": {
+    "device_id": "deviceId",
+    "token": "token",
+    "app_version": "appVersion",
+    "channel": "channel",
+    "page": "page",
+    "page_size": "pageSize",
+    "room_id": "roomId",
+    "rooms": "rooms",
+    "code": "code",
+    "message": "msg",
+    "user_id": "userId"
+  },
+  "codes": {
+    "ok": 0,
+    "unauthorized": 401,
+    "banned": 403,
+    "room_full": 1001
+  }
+}

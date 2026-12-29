@@ -1,0 +1,9 @@
+config.json
+config.*.json
+state.json
+logs/
+capture*.jsonl
+capture_report.md
+protocol_map.capture.json
+__pycache__/
+*.pyc

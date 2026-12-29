@@ -1,0 +1,189 @@
+# YoHo protocol bot
+
+A bot that runs on a Linux server, connects to a room in the YoHo app over the app's own TCP/TLS
+protocol with no emulator and no phone in the loop, scans the room list, filters it, joins a room,
+stays for a set time, leaves, and starts again. It reconnects by itself with exponential backoff and
+jitter, keeps a heartbeat, and writes one clear log line per event.
+
+Every opcode, wire field name and result code lives in `protocol_map.json`. The real protocol values
+go in there, and no Python changes.
+
+Beside the bot is the toolkit that produces those values from real traffic: a recording relay, a pcap
+converter, a Frida hook over the app's socket calls and its cipher, an analyzer that infers opcodes
+and writes a candidate map, and a server that speaks the same framing so the whole flow runs before
+any credential exists.
+
+This repository is a client delivery with the client's values removed. The protocol values that ship
+are placeholders.
+
+## What is in here
+
+```
+yoho-bot/
+├── config.example.json     settings to copy to config.json
+├── protocol_map.json       opcodes, field names, result codes - the only file that changes
+├── README.md               this file
+├── README.ar.md            the same guide in Arabic, as delivered
+├── CAPTURE.md              the capture guide, in Arabic
+├── tools/
+│   ├── capture_proxy.py    recording relay: every frame as a line, raw bytes when framing differs
+│   ├── capture_pcap.py     classic pcap to the same recording (Ethernet, raw IP, Linux SLL/SLL2, loopback)
+│   ├── frida_capture.js    socket calls and Cipher.doFinal, for pinned or encrypted sessions
+│   ├── capture_analyze.py  report + candidate protocol_map with the evidence beside it
+│   ├── capture_common.py   shared by the tools
+│   └── mock_server.py      a server that speaks the same framing, 120 rooms, drops on command
+└── yoho/
+    ├── main.py             CLI
+    ├── bot.py              supervisor: connect, handshake, login, loops, reconnect
+    ├── adapter.py          ProtocolMap + DirectAdapter (opcodes, pending requests, events)
+    ├── transport.py        FrameConnection: TCP/TLS and frame reads
+    ├── frames.py           the frame: 14-byte header + JSON payload + codec
+    ├── rooms.py            Room, RoomFilter, RoomScanner, RoomRunner
+    ├── state.py            cooldowns and join history (state.json)
+    ├── config.py           config model and loader
+    ├── logging_setup.py    text or JSON lines, rotating file
+    └── errors.py
+```
+
+## Requirements
+
+- Python 3.10 or newer. No third-party packages.
+- A direct network path to the endpoint (host and port).
+
+```bash
+cp config.example.json config.json
+```
+
+## Run it against the bundled server first
+
+The bundled server speaks the same framing, so the whole flow can be watched before any real value
+exists. One terminal for the server, one for the bot:
+
+```bash
+python3 tools/mock_server.py --port 9000 --drop-every 30
+python3 -m yoho.main -c config.json
+```
+
+The log then reads `connecting`, `handshake ok`, `login ok`, `rooms scanned`, `joined room`,
+`staying in room`, `left room`, and when the server drops the connection,
+`session failed, reconnecting` followed by `connecting` again after the backoff.
+
+A single scan, without staying running:
+
+```bash
+python3 -m yoho.main -c config.json --once
+```
+
+An interactive panel, if a menu is easier than flags:
+
+```bash
+python3 -m yoho.main --ui -c config.json
+```
+
+## The protocol map
+
+The map is the integration. Keys:
+
+| key | meaning |
+|---|---|
+| `framing.magic` / `framing.version` | the first two header bytes and the version byte, as hex |
+| `opcodes.*` | the opcode of each operation (`hello`, `login`, `room_list`, `room_join`, `ping`, ...) |
+| `fields.*` | the name each field carries on the wire (`deviceId`, `token`, `roomId`, ...) |
+| `codes.*` | the result values (`ok`, `unauthorized`, `room_full`, ...) |
+
+Missing keys fall back to the defaults in `yoho/adapter.py`, so a partial map still runs.
+
+## Getting the real values: the capture toolkit
+
+`CAPTURE.md` is the step-by-step guide (in Arabic, as delivered). In short, a session of login, room
+list, entering a room for about 30 seconds and leaving can be recorded three ways, and all three feed
+the same analyzer.
+
+```bash
+# 1. record through the relay
+python3 tools/capture_proxy.py --listen 127.0.0.1:8888 \
+    --target HOST:PORT --out capture.jsonl
+
+# 2. analyze
+python3 tools/capture_analyze.py capture.jsonl \
+    --timeline 80 --report capture_report.md \
+    --write-map protocol_map.capture.json
+
+# 3. review, then apply
+cp protocol_map.capture.json protocol_map.json
+```
+
+The report lists every opcode with its direction, count, length range and fields; maps each wire field
+to a logical name; lists every integer that behaves like a result code with the values it took; and
+infers the role of each opcode with a confidence and a reason. It writes a candidate map with the
+evidence kept under a `capture` key. Nothing is applied automatically: the guesses are guesses, and
+the report gives the reason for each one so it can be checked.
+
+The other two routes:
+
+```bash
+# from a pcap recorded on the device (tcpdump, PCAPdroid)
+python3 tools/capture_pcap.py yoho.pcap -o capture.jsonl
+
+# from a session a proxy cannot see into (certificate pinning, or encryption in the app)
+frida -U -f PACKAGE -l tools/frida_capture.js
+python3 tools/capture_analyze.py yoho_capture.jsonl --source frida
+```
+
+## Settings worth knowing
+
+| key | default | what it does |
+|---|---|---|
+| `scan.interval_seconds` | 60 | how often the room list is scanned |
+| `scan.pages` / `scan.page_size` | 3 / 50 | how much of the list is pulled |
+| `scan.min_users` / `max_users` | 5 / 5000 | people-count filter |
+| `scan.keywords` / `exclude_keywords` | [] | words required in, or refused from, the name and tags |
+| `scan.skip_locked` | true | skip locked rooms |
+| `scan.max_candidates` | 10 | how many rooms one cycle may try |
+| `join.join_attempts` | 3 | attempts per room |
+| `join.dwell_seconds` | 120 | how long the bot stays |
+| `join.rotate_rooms` / `room_cooldown_seconds` | true / 600 | leave a room alone after leaving it |
+| `heartbeat.interval_seconds` / `max_missed` | 20 / 3 | ping cadence, and how many missed replies end the session |
+| `reconnect.base_delay` / `max_delay` / `factor` / `jitter` | 1 / 60 / 2 / 0.3 | the backoff |
+| `reconnect.max_attempts` | 0 | 0 means retry forever |
+| `log.json` | false | true writes JSON lines instead of text |
+
+## Running it on a server
+
+```bash
+nohup python3 -m yoho.main -c config.json > bot.out 2>&1 &
+```
+
+or as a unit:
+
+```ini
+[Unit]
+Description=YoHo room bot
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/yoho-bot
+ExecStart=/usr/bin/python3 -m yoho.main -c /opt/yoho-bot/config.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`SIGINT` and `SIGTERM` close the socket and exit in order.
+
+## What is not in this repository
+
+- The real protocol values: they belong to the client. The map ships with placeholders.
+- An automated test suite. The flow is exercised by running it against `tools/mock_server.py`, which
+  is how the reconnect, the refused join and the recorded session published on the portfolio were
+  produced.
+- A deployment. The bot runs on the client's server, with the client's values.
+
+## Notes
+
+- No emulator and no ADB are needed: it is an ordinary socket.
+- If the payload is compressed or encrypted after the framing, either adjust `encode_json` /
+  `decode_json` in `frames.py`, or put a decoding layer between `FrameConnection` and `DirectAdapter`.
+- The endpoint has to be reachable from the server; some networks block the port.
