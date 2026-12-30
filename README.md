@@ -176,10 +176,25 @@ WantedBy=multi-user.target
 ## What is not in this repository
 
 - The real protocol values: they belong to the client. The map ships with placeholders.
-- An automated test suite. The flow is exercised by running it against `tools/mock_server.py`, which
-  is how the reconnect, the refused join and the recorded session published on the portfolio were
-  produced.
 - A deployment. The bot runs on the client's server, with the client's values.
+
+## Tests
+
+The suite is standard-library `unittest`, so it runs with the same interpreter and nothing installed:
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+It covers the frame codec (round trip, bad magic, bad version, a truncated header, a partial payload,
+an oversized frame, a payload that is not JSON), the protocol map and its defaults, the room parser,
+filter, scanner and join loop, the backoff bounds, the cooldown state, the capture splitter, the pcap
+reader, the recording relay end to end, the analyzer's opcode, field and code tables and its role
+inference, the bundled server's replies, the log formats, the terminal panel, and a full bot session
+that reconnects after the server drops the connection.
+
+CI runs the same suite on Python 3.10 and 3.12 on every push and pull request, and measures line
+coverage with `coverage` (the project itself still needs no dependencies).
 
 ## Notes
 

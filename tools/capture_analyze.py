@@ -219,6 +219,34 @@ def analyze(records: list[dict], *, source: str = "auto") -> Analysis:
 
 # ------------------------------------------------------------------- heuristics
 
+def pair_replies(seq: list[dict], requests: list[dict], max_reply_len: int = 16) -> tuple[int, int, int] | None:
+    """Match each request to the first short server frame that follows it.
+
+    A heartbeat reply is a small fixed-length frame that comes back right after its
+    request, so pairing the two in time beats counting the busiest server opcode: in a
+    session with a room list in it, the busiest server opcode is the list reply, not the
+    answer to a ping. Returns (opcode, answers matched, requests considered).
+    """
+    position = {id(r): i for i, r in enumerate(seq)}
+    answers: collections.Counter = collections.Counter()
+    total = 0
+    for req in requests:
+        i = position.get(id(req))
+        if i is None:
+            continue
+        total += 1
+        for nxt in seq[i + 1:]:
+            if nxt.get("dir") != "s2c":
+                continue
+            if int(nxt.get("len") or 0) <= max_reply_len:
+                answers[int(nxt["opcode"])] += 1
+            break
+    if not answers or not total:
+        return None
+    opcode, matched = answers.most_common(1)[0]
+    return opcode, matched, total
+
+
 def suggest_roles(an: Analysis) -> dict[str, dict]:
     roles: dict[str, dict] = {}
     if not an.frames:
@@ -330,15 +358,19 @@ def suggest_roles(an: Analysis) -> dict[str, dict]:
                 "evidence": f"small payload opcode sent {count}x by the client",
                 "sample": same[0].get("json") or same[0].get("text"),
             }
-            s2c_counts = collections.Counter(int(r["opcode"]) for r in s2c)
-            if s2c_counts:
-                pong_op, pong_n = s2c_counts.most_common(1)[0]
+            paired = pair_replies(seq, same)
+            if paired is not None:
+                pong_op, answered, considered = paired
                 roles["pong"] = {
                     "opcode": pong_op,
                     "opcode_hex": hex(pong_op),
                     "dir": "s2c",
-                    "confidence": "low",
-                    "evidence": f"most frequent server opcode ({pong_n}x) while ping is running",
+                    "confidence": "high" if answered * 4 >= considered * 3 else "medium",
+                    "evidence": (
+                        f"short reply that follows {answered} of {considered} pings on the same "
+                        "connection, paired in time rather than by frequency"
+                    ),
+                    "sample": None,
                 }
             break
 
