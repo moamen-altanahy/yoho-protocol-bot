@@ -1,0 +1,58 @@
+{
+  "adapter": "direct",
+  "endpoint": {
+    "host": "127.0.0.1",
+    "port": 9000,
+    "tls": false,
+    "tls_verify": false,
+    "connect_timeout": 10
+  },
+  "auth": {
+    "device_id": "PUT-YOUR-DEVICE-ID",
+    "token": "PUT-YOUR-TOKEN",
+    "app_version": "PUT-YOUR-APP-VERSION",
+    "channel": ""
+  },
+  "scan": {
+    "interval_seconds": 60,
+    "pages": 3,
+    "page_size": 50,
+    "min_users": 5,
+    "max_users": 5000,
+    "keywords": [],
+    "exclude_keywords": [],
+    "language": "",
+    "skip_locked": true,
+    "max_candidates": 10
+  },
+  "join": {
+    "join_attempts": 3,
+    "retry_delay_seconds": 5,
+    "dwell_seconds": 120,
+    "leave_before_next": true,
+    "rotate_rooms": true,
+    "room_cooldown_seconds": 600
+  },
+  "reconnect": {
+    "base_delay": 1,
+    "max_delay": 60,
+    "factor": 2,
+    "jitter": 0.3,
+    "max_attempts": 0
+  },
+  "heartbeat": {
+    "interval_seconds": 20,
+    "timeout_seconds": 10,
+    "max_missed": 3
+  },
+  "log": {
+    "level": "INFO",
+    "file": "logs/yoho-bot.log",
+    "json": false,
+    "max_bytes": 5242880,
+    "backups": 3
+  },
+  "protocol_map": "protocol_map.json",
+  "state_file": "state.json",
+  "request_timeout_seconds": 15
+}

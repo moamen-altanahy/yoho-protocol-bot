@@ -1,9 +1,14 @@
+# local settings, never published
 config.json
-config.*.json
+config.video.json
 state.json
 logs/
 capture*.jsonl
 capture_report.md
 protocol_map.capture.json
+
+# python
 __pycache__/
 *.pyc
+.coverage
+coverage.txt
