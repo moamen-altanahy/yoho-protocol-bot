@@ -1,0 +1,70 @@
+name: Status
+
+# Publishes the numbers the portfolio card shows: test count, coverage, CI state and the
+# commit they were measured on. It only runs after CI has passed on main, so a published
+# file always belongs to a green run, and it publishes to a `status` branch so main's head
+# keeps pointing at real code. The card compares the two and says so when they differ.
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: publish test and coverage numbers
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Measure the suite and write status.json
+        env:
+          STATUS_COMMIT: ${{ github.event.workflow_run.head_sha }}
+          STATUS_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          python -m pip install --quiet --disable-pip-version-check coverage
+          python tools/write_status.py
+          cp status.json "$RUNNER_TEMP/status.json"
+
+      - name: Publish it to the status branch
+        run: |
+          set -eu
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          blob=$(git hash-object -w "$RUNNER_TEMP/status.json")
+          tree=$(printf '100644 blob %s\tstatus.json\n' "$blob" | git mktree)
+
+          parent=""
+          git fetch --quiet origin status || true
+          if git rev-parse --verify --quiet origin/status >/dev/null; then
+            parent=$(git rev-parse origin/status)
+            if [ "$(git rev-parse "$parent:status.json" 2>/dev/null || true)" = "$blob" ]; then
+              echo "status.json is unchanged; nothing to publish"
+              exit 0
+            fi
+            commit=$(git commit-tree "$tree" -p "$parent" -m "status for $STATUS_COMMIT")
+          else
+            commit=$(git commit-tree "$tree" -m "status for $STATUS_COMMIT")
+          fi
+
+          git push --quiet origin "$commit:refs/heads/status"
+          echo "published $commit"
+        env:
+          STATUS_COMMIT: ${{ github.event.workflow_run.head_sha }}
