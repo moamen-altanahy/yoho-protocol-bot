@@ -113,7 +113,7 @@ def main() -> int:
             "skipped": measured["skipped"],
         },
         "coverage": measured["coverage"],
-        "ci": {"status": "success" if measured["failed"] == 0 else "failed"},
+        "ci_state": {"status": "success" if measured["failed"] == 0 else "failed"},
     }
     (ROOT / "status.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(payload, indent=2))
