@@ -1,5 +1,5 @@
 {
-  "_comment": "Map logical operations to the real wire values. Fill these in from your own capture of the YoHo client. Everything here is data-driven, no code changes needed.",
+  "_comment": "Map logical operations to the real wire values. Fill these in from your own capture of the YoHo client. Everything here is data-driven, no code changes needed. NOTE: the login_password / box_* opcodes are optional overrides: if login_password is absent, password login uses opcodes.login; box_* values below are placeholders until confirmed from a capture.",
   "framing": {
     "magic": "5948",
     "version": 1
@@ -15,6 +15,10 @@
     "room_join_ack": 65,
     "room_leave": 66,
     "room_leave_ack": 67,
+    "box_list": 80,
+    "box_list_ack": 81,
+    "box_open": 82,
+    "box_open_ack": 83,
     "ping": 112,
     "pong": 113,
     "event": 128,
@@ -23,12 +27,25 @@
   "fields": {
     "device_id": "deviceId",
     "token": "token",
+    "account": "account",
+    "password": "password",
     "app_version": "appVersion",
     "channel": "channel",
     "page": "page",
     "page_size": "pageSize",
     "room_id": "roomId",
     "rooms": "rooms",
+    "box_id": "boxId",
+    "box_type": "boxType",
+    "box_name": "boxName",
+    "boxes": "boxes",
+    "count": "count",
+    "cost": "cost",
+    "balance": "balance",
+    "rewards": "rewards",
+    "reward_id": "rewardId",
+    "reward_name": "rewardName",
+    "reward_count": "rewardCount",
     "code": "code",
     "message": "msg",
     "user_id": "userId"
@@ -36,7 +53,11 @@
   "codes": {
     "ok": 0,
     "unauthorized": 401,
+    "insufficient": 402,
     "banned": 403,
-    "room_full": 1001
+    "rate_limited": 429,
+    "room_full": 1001,
+    "box_empty": 1002,
+    "box_locked": 1003
   }
 }

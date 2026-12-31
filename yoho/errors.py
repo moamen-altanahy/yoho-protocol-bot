@@ -30,3 +30,12 @@ class JoinDenied(BotError):
         super().__init__(f"join denied (code={code}): {message}" if message else f"join denied (code={code})")
         self.code = code
         self.message = message
+
+
+class BoxDenied(BotError):
+    """The server refused to open a box (empty / locked / rate limited ...)."""
+
+    def __init__(self, code: int, message: str = "") -> None:
+        super().__init__(f"box denied (code={code}): {message}" if message else f"box denied (code={code})")
+        self.code = code
+        self.message = message

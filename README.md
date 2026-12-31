@@ -3,7 +3,9 @@
 A bot that runs on a Linux server, connects to a room in the YoHo app over the app's own TCP/TLS
 protocol with no emulator and no phone in the loop, scans the room list, filters it, joins a room,
 stays for a set time, leaves, and starts again. It reconnects by itself with exponential backoff and
-jitter, keeps a heartbeat, and writes one clear log line per event.
+jitter, keeps a heartbeat, and writes one clear log line per event. In the same session it also opens
+the account's boxes and records the rewards, and it signs in either with a token or with the account
+and password, so no token has to be captured first.
 
 Every opcode, wire field name and result code lives in `protocol_map.json`. The real protocol values
 go in there, and no Python changes.
@@ -21,6 +23,7 @@ are placeholders.
 ```
 yoho-bot/
 ├── config.example.json     settings to copy to config.json
+├── .env.example            the same settings as environment variables
 ├── protocol_map.json       opcodes, field names, result codes - the only file that changes
 ├── README.md               this file
 ├── README.ar.md            the same guide in Arabic, as delivered
@@ -39,8 +42,9 @@ yoho-bot/
     ├── transport.py        FrameConnection: TCP/TLS and frame reads
     ├── frames.py           the frame: 14-byte header + JSON payload + codec
     ├── rooms.py            Room, RoomFilter, RoomScanner, RoomRunner
-    ├── state.py            cooldowns and join history (state.json)
-    ├── config.py           config model and loader
+    ├── boxes.py            Box, BoxFilter, BoxScanner, BoxRunner, reward parsing
+    ├── state.py            cooldowns, join history and box history (state.json)
+    ├── config.py           config model, JSON loader, environment overrides
     ├── logging_setup.py    text or JSON lines, rotating file
     └── errors.py
 ```
@@ -51,7 +55,7 @@ yoho-bot/
 - A direct network path to the endpoint (host and port).
 
 ```bash
-cp config.example.json config.json
+cp config.example.json config.json     # or: cp .env.example .env
 ```
 
 ## Run it against the bundled server first
@@ -74,11 +78,48 @@ A single scan, without staying running:
 python3 -m yoho.main -c config.json --once
 ```
 
+The boxes on their own, without the room loop:
+
+```bash
+python3 -m yoho.main -c config.json --open-boxes
+```
+
+The bundled server answers a password login and has three boxes, one of them empty, so both of those
+run before any real value exists.
+
 An interactive panel, if a menu is easier than flags:
 
 ```bash
 python3 -m yoho.main --ui -c config.json
 ```
+
+The panel shows the version, the app version, the server, whether the bot is running and for how long,
+the last event, the dwell and scan timings, the login mode and the box loop, with a menu to start and
+stop the bot, scan once, open the boxes once, edit the quick settings and read the last 20 log lines.
+
+## Signing in
+
+Two ways, chosen by `auth.mode`:
+
+| mode | what it sends | when it is the right one |
+|---|---|---|
+| `password` | `account` + `password` | the normal case: the client's own account, no capture needed for a token |
+| `token` | a token you already have | a token was captured, or handed over |
+| `auto` | the token if one is set, otherwise the credentials | you want the token used when it exists |
+
+A token the server returns after a password login is kept for the session, and written back to
+`config.json` when `auth.cache_token` is true, so a reconnect can use it. A rejected token falls back
+to the account and password once, which is what makes `auto` safe. `device_id` is generated when it is
+left empty, and the same value is reused for the life of the process.
+
+From the command line, without editing a file:
+
+```bash
+python3 -m yoho.main -c config.json --auth-mode password --account ACCOUNT --password PASSWORD
+```
+
+A password typed on the command line ends up in the shell history and in `ps`. On a server, put it in
+`.env` or the environment instead; the settings section below has the variable names.
 
 ## The protocol map
 
@@ -92,6 +133,33 @@ The map is the integration. Keys:
 | `codes.*` | the result values (`ok`, `unauthorized`, `room_full`, ...) |
 
 Missing keys fall back to the defaults in `yoho/adapter.py`, so a partial map still runs.
+
+## Boxes and rewards
+
+With `boxes.enabled` on, the session carries a second loop beside the room loop: list the account's
+boxes, filter them, open them, read the rewards out of the reply, record the totals in `state.json`,
+and wait `boxes.interval_seconds` before the next pass. It is a loop of its own so a box that is
+refused cannot stop the room loop, and a box that failed cannot stop the next box.
+
+The two calls are data-driven like everything else: `opcodes.box_list` and `opcodes.box_open`, with
+`fields.box_id`, `fields.boxes`, `fields.rewards` and the rest in `protocol_map.json`. The reward
+parser accepts the common shapes (a list under `rewards`, `items`, `drops`, `awards`, `prize`, or one
+object, or the same again nested under `data`), so an unexpected key does not mean an empty result.
+
+| key | what it does |
+|---|---|
+| `boxes.enabled` | run the box loop with the session |
+| `boxes.interval_seconds` | how often it looks |
+| `boxes.pages` / `page_size` | how much of the box list it pulls |
+| `boxes.max_per_cycle` | how many boxes one pass may open |
+| `boxes.open_count` | how many of the same box to open in one request |
+| `boxes.only_types` / `skip_types` | keep, or refuse, by name or type |
+| `boxes.min_count` | skip a box below this count |
+| `boxes.open_attempts` / `retry_delay_seconds` | retries when a request times out |
+| `boxes.cooldown_seconds` | leave a refused or failing box alone for this long |
+
+A refused box (`box_empty`, `box_locked`, `insufficient`) goes on cooldown at once and is not retried;
+a timeout is retried up to `open_attempts`. Both are logged with the code the server sent.
 
 ## Getting the real values: the capture toolkit
 
@@ -146,7 +214,30 @@ python3 tools/capture_analyze.py yoho_capture.jsonl --source frida
 | `heartbeat.interval_seconds` / `max_missed` | 20 / 3 | ping cadence, and how many missed replies end the session |
 | `reconnect.base_delay` / `max_delay` / `factor` / `jitter` | 1 / 60 / 2 / 0.3 | the backoff |
 | `reconnect.max_attempts` | 0 | 0 means retry forever |
+| `auth.mode` | token | `password`, `token` or `auto` |
+| `auth.account` / `auth.password` | empty | used by `password` and `auto` |
+| `auth.cache_token` | true | keep the token a password login returns |
+| `boxes.enabled` | true | open the account's boxes alongside the rooms |
+| `boxes.interval_seconds` / `max_per_cycle` / `open_count` | 300 / 10 / 1 | the box loop's pace and volume |
 | `log.json` | false | true writes JSON lines instead of text |
+
+## Settings from the environment
+
+Everything above can come from the environment instead of the file, which is how a server runs it: the
+password sits in the service's environment or in a `.env` file, never in a file inside the repository.
+
+```bash
+cp .env.example .env      # then fill in the client's values
+python3 -m yoho.main      # no -c needed when the environment names the endpoint
+```
+
+The order is: the defaults in `yoho/config.py`, then `config.json` if it exists, then `.env`, then the
+real environment. A variable set in the shell wins over the same variable in `.env`, and an empty
+value is ignored rather than wiping a setting. `YOHO_CONFIG` sets the config path, `YOHO_ENV_FILE`
+points at a `.env` somewhere else, and `YOHO_HOST` is what makes the file optional. The full list is
+in `.env.example`; the load-bearing ones are `YOHO_HOST`, `YOHO_PORT`, `YOHO_AUTH_MODE`,
+`YOHO_ACCOUNT`, `YOHO_PASSWORD`, `YOHO_APP_VERSION`, `YOHO_BOXES_ENABLED`. A bad value stops the bot
+at startup with the variable's name, rather than starting with half a setting.
 
 ## Running it on a server
 
@@ -176,6 +267,9 @@ WantedBy=multi-user.target
 ## What is not in this repository
 
 - The real protocol values: they belong to the client. The map ships with placeholders.
+- Any credential, phone number, device id, session file or room id from the delivery. Settings are
+  read from `config.json` or the environment, both of which git ignores; `config.example.json` and
+  `.env.example` carry placeholders only.
 - A deployment. The bot runs on the client's server, with the client's values.
 
 ## Tests
@@ -191,7 +285,12 @@ an oversized frame, a payload that is not JSON), the protocol map and its defaul
 filter, scanner and join loop, the backoff bounds, the cooldown state, the capture splitter, the pcap
 reader, the recording relay end to end, the analyzer's opcode, field and code tables and its role
 inference, the bundled server's replies, the log formats, the terminal panel, and a full bot session
-that reconnects after the server drops the connection.
+that reconnects after the server drops the connection. On top of that: the box parser and its
+tolerant field names, the reward shapes, the box filter and scanner, the box loop's cap, retries,
+cooldown and its refusal to swallow a lost connection, the box totals in the state file, every login
+mode over a real socket (including the fallback from a rejected token), the box calls over the same
+socket, and the config layers - the `.env` reader, the precedence between file, `.env` and the
+environment, the optional config file, and a bad value stopping with its variable name.
 
 CI runs the same suite on Python 3.10 and 3.12 on every push and pull request, and measures line
 coverage with `coverage` (the project itself still needs no dependencies).

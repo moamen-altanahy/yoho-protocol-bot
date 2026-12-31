@@ -27,9 +27,11 @@ from typing import Any, Iterable
 from . import __version__
 from .adapter import DirectAdapter, ProtocolMap
 from .bot import Bot
+from .boxes import BoxRunner, OpenResult
 from .config import Config, load_config
 from .logging_setup import TextFormatter, setup_logging
 from .rooms import Room, RoomScanner
+from .state import State
 
 CLEAR = "\033[2J\033[H"
 
@@ -40,6 +42,7 @@ MENU = [
     ("4", "تحديث الحالة"),
     ("5", "آخر اللوجز"),
     ("6", "تعديل إعدادات سريعة"),
+    ("7", "فتح الصناديق (مرة واحدة)"),
     ("0", "خروج"),
 ]
 
@@ -50,6 +53,11 @@ SETTINGS_MENU = [
     ("4", "join_attempts  (عدد محاولات الدخول)"),
     ("5", "host  (عنوان السيرفر)"),
     ("6", "port  (بورت السيرفر)"),
+    ("7", "account  (رقم الحساب)"),
+    ("8", "password  (كلمة السر)"),
+    ("9", "boxes.enabled  (فتح الصناديق تلقائي 0/1)"),
+    ("10", "boxes.interval_seconds  (كل كام ثانية يفتح الصناديق)"),
+    ("11", "boxes.max_per_cycle  (أقصى عدد صناديق في الدورة)"),
     ("0", "رجوع"),
 ]
 
@@ -192,6 +200,20 @@ class Panel:
         self._scan_rooms = rooms
         return rooms
 
+    def open_boxes_once(self) -> list[OpenResult]:
+        adapter = DirectAdapter(self.cfg, ProtocolMap.load(self.cfg.protocol_map))
+
+        async def runner() -> list[OpenResult]:
+            await adapter.open()
+            try:
+                await adapter.handshake()
+                await adapter.login()
+                return await BoxRunner(adapter, self.cfg, State(self.cfg.state_file)).cycle()
+            finally:
+                await adapter.close()
+
+        return asyncio.run(runner())
+
     def last_event(self) -> str:
         if not self.logs:
             return "—"
@@ -216,12 +238,24 @@ class Panel:
     def render(self) -> str:
         uptime = _fmt_duration(time.time() - self.started_at) if self.running and self.started_at else "—"
         state = "شغّال" if self.running else "متوقف"
+        auth = self.cfg.auth
+        if (auth.mode or "token").lower() == "password":
+            auth_text = f"password ({auth.account or '—'})"
+        else:
+            auth_text = f"token ({'موجود' if auth.token else 'فاضي'})"
+        boxes_text = (
+            f"شغّال — كل {self.cfg.boxes.interval_seconds}s"
+            if self.cfg.boxes.enabled
+            else "متوقف"
+        )
         lines = [
-            f"الإصدار {__version__}  |  app_version {self.cfg.auth.app_version}",
+            f"الإصدار {__version__}  |  app_version {auth.app_version}",
             f"السيرفر  {self.cfg.endpoint.host}:{self.cfg.endpoint.port}  (TLS={self.cfg.endpoint.tls})",
+            f"اللوجين  {auth_text}",
             f"الحالة  {state}   |   مدة التشغيل  {uptime}",
             f"آخر حدث  {self.last_event()}",
             f"القعدة {self.cfg.join.dwell_seconds}s  |  سكان كل {self.cfg.scan.interval_seconds}s",
+            f"الصناديق  {boxes_text}",
         ]
         return box("YoHo Room Bot — الصندوق", lines)
 
@@ -290,6 +324,20 @@ class Panel:
             elif choice == "6":
                 self._settings_menu()
 
+            elif choice == "7":
+                print("📦 جاري فحص الصناديق وفتحها ...")
+                try:
+                    results = self.open_boxes_once()
+                except Exception as exc:  # noqa: BLE001
+                    print(f"فشل فتح الصناديق: {exc}")
+                else:
+                    rows = [
+                        f"{r.box.box_id} | {r.box.label[:26]} | x{r.count} | {r.summary[:40]}"
+                        for r in results
+                    ] or ["مفيش صناديق مفتوحة — يا إما مفيش صناديق، يا إما مقفولة، أو الـ opcodes محتاجة كابتشر"]
+                    print(box(f"الصناديق ({len(results)})", rows))
+                self._pause()
+
             elif choice == "0":
                 if self.running:
                     print("⏳ بوقف البوت قبل الخروج ...")
@@ -333,6 +381,31 @@ class Panel:
                     value = self._ask(f"port [{self.cfg.endpoint.port}]: ")
                     if value:
                         self.set_value(("endpoint", "port"), int(value))
+                elif choice == "7":
+                    value = self._ask(f"account [{self.cfg.auth.account}]: ")
+                    if value:
+                        self.set_value(("auth", "account"), value)
+                        if (self.cfg.auth.mode or "").lower() != "password":
+                            self.set_value(("auth", "mode"), "password")
+                elif choice == "8":
+                    value = self._ask("password [********]: ")
+                    if value:
+                        self.set_value(("auth", "password"), value)
+                        if (self.cfg.auth.mode or "").lower() != "password":
+                            self.set_value(("auth", "mode"), "password")
+                elif choice == "9":
+                    current = "1" if self.cfg.boxes.enabled else "0"
+                    value = self._ask(f"boxes.enabled [{current}] (1/0): ")
+                    if value:
+                        self.set_value(("boxes", "enabled"), value in ("1", "true", "True", "yes", "نعم"))
+                elif choice == "10":
+                    value = self._ask(f"boxes.interval_seconds [{self.cfg.boxes.interval_seconds}]: ")
+                    if value:
+                        self.set_value(("boxes", "interval_seconds"), float(value))
+                elif choice == "11":
+                    value = self._ask(f"boxes.max_per_cycle [{self.cfg.boxes.max_per_cycle}]: ")
+                    if value:
+                        self.set_value(("boxes", "max_per_cycle"), int(value))
                 else:
                     continue
             except ValueError as exc:

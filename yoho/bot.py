@@ -8,6 +8,7 @@ import random
 import time
 
 from .adapter import Adapter, DirectAdapter, ProtocolMap
+from .boxes import BoxRunner
 from .config import Config
 from .errors import ConnectionClosed
 from .logging_setup import log_ev
@@ -86,13 +87,23 @@ class Bot:
             info = await adapter.handshake()
             log_ev(log, "info", "handshake ok", server=info.get("server") or info.get("name") or "?")
             await adapter.login()
-            log_ev(log, "info", "login ok", user=getattr(adapter, "user_id", "") or "-")
+            log_ev(
+                log,
+                "info",
+                "login ok",
+                user=getattr(adapter, "user_id", "") or "-",
+                mode=getattr(adapter, "auth_mode", "") or self.cfg.auth.mode,
+            )
 
             runner = RoomRunner(adapter, self.cfg, self.state)
             tasks = [
                 asyncio.create_task(self._heartbeat(adapter), name="heartbeat"),
                 asyncio.create_task(runner.loop(), name="room-loop"),
             ]
+            if self.cfg.boxes.enabled:
+                box_runner = BoxRunner(adapter, self.cfg, self.state)
+                tasks.append(asyncio.create_task(box_runner.loop(), name="box-loop"))
+                log_ev(log, "info", "box loop started", interval=self.cfg.boxes.interval_seconds)
             stop_task = asyncio.create_task(stop.wait(), name="stop")
             try:
                 done, _ = await asyncio.wait([stop_task, *tasks], return_when=asyncio.FIRST_COMPLETED)

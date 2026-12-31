@@ -48,6 +48,13 @@ class MockServer:
         self.port = port
         self.drop_every = drop_every
         self.rooms = make_rooms(room_count, seed=7)
+        self.boxes = [
+            {"boxId": "BX001", "boxType": "normal", "boxName": "Standard Box", "count": 12, "cost": 0},
+            {"boxId": "BX002", "boxType": "gold", "boxName": "Golden Box", "count": 3, "cost": 50},
+            {"boxId": "BX003", "boxType": "event", "boxName": "Event Box", "count": 0, "cost": 0},
+        ]
+        self.reward_names = ["Rose", "Gold Coin", "Crown", "Gift Card", "Diamond", "Star"]
+        self.rng = random.Random(11)
         self.codec = FrameCodec(b"YH", 1)
         self.connections = 0
 
@@ -90,7 +97,16 @@ class MockServer:
         if opcode == 16:  # hello
             return 17, seq, {"code": 0, "server": "mock-yoho", "heartbeat": 20}
         if opcode == 32:  # login
-            return 33, seq, {"code": 0, "userId": "u-1001", "token": body.get("token", "")}
+            if "account" in body or "password" in body:
+                account = str(body.get("account", "")).strip()
+                password = str(body.get("password", ""))
+                if not account or not password or password == "wrong":
+                    return 33, seq, {"code": 401, "msg": "bad account or password"}
+                return 33, seq, {"code": 0, "userId": f"u-{account}", "token": f"sess-{account}-mock"}
+            token = body.get("token", "")
+            if not token or token == "expired":
+                return 33, seq, {"code": 401, "msg": "missing or expired token"}
+            return 33, seq, {"code": 0, "userId": "u-1001", "token": token}
         if opcode == 48:  # room_list
             page = max(1, int(body.get("page", 1)))
             size = max(1, min(200, int(body.get("pageSize", 50))))
@@ -104,6 +120,27 @@ class MockServer:
             return 65, seq, {"code": 0, "roomId": room_id, "ok": True}
         if opcode == 66:  # room_leave
             return 67, seq, {"code": 0}
+        if opcode == 80:  # box_list
+            return 81, seq, {"code": 0, "boxes": [dict(box) for box in self.boxes]}
+        if opcode == 82:  # box_open
+            box_id = str(body.get("boxId", ""))
+            count = max(1, int(body.get("count", 1) or 1))
+            box = next((item for item in self.boxes if item["boxId"] == box_id), None)
+            if box is None:
+                return 83, seq, {"code": 1003, "msg": "box not found"}
+            if box["count"] <= 0:
+                return 83, seq, {"code": 1002, "msg": "box is empty"}
+            count = min(count, box["count"])
+            box["count"] -= count
+            rewards = [
+                {
+                    "rewardId": f"rw{self.rng.randint(1, 999)}",
+                    "rewardName": self.rng.choice(self.reward_names),
+                    "rewardCount": self.rng.randint(1, 5),
+                }
+                for _ in range(count)
+            ]
+            return 83, seq, {"code": 0, "boxId": box_id, "count": count, "rewards": rewards, "balance": 1000}
         if opcode == 112:  # ping
             return 113, seq, {"code": 0}
         return None

@@ -12,7 +12,12 @@ from typing import Any
 class State:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
-        self.data: dict[str, Any] = {"cooldowns": {}, "joined": [], "last_room": None}
+        self.data: dict[str, Any] = {
+            "cooldowns": {},
+            "joined": [],
+            "last_room": None,
+            "boxes": {"opened": 0, "rewards": {}, "history": []},
+        }
         self._load()
 
     # ------------------------------------------------------------------ io
@@ -28,6 +33,11 @@ class State:
         self.data.update(loaded)
         self.data.setdefault("cooldowns", {})
         self.data.setdefault("joined", [])
+        boxes = self.data.setdefault("boxes", {})
+        if isinstance(boxes, dict):
+            boxes.setdefault("opened", 0)
+            boxes.setdefault("rewards", {})
+            boxes.setdefault("history", [])
         self.prune()
 
     def save(self) -> None:
@@ -58,4 +68,24 @@ class State:
         history.insert(0, entry)
         del history[50:]
         self.data["last_room"] = entry
+        self.save()
+
+    # ---------------------------------------------------------------- boxes
+    def record_box_open(self, box_id: str, name: str, count: int, rewards: list[dict]) -> None:
+        boxes = self.data.setdefault("boxes", {"opened": 0, "rewards": {}, "history": []})
+        boxes["opened"] = int(boxes.get("opened", 0)) + 1
+        totals = boxes.setdefault("rewards", {})
+        for item in rewards:
+            key = str(item.get("name", "reward"))
+            totals[key] = int(totals.get(key, 0)) + int(item.get("count", 1) or 1)
+        entry = {
+            "box_id": box_id,
+            "name": name,
+            "count": count,
+            "rewards": [{"name": r.get("name", ""), "count": r.get("count", 1)} for r in rewards],
+            "at": time.time(),
+        }
+        history = boxes.setdefault("history", [])
+        history.insert(0, entry)
+        del history[100:]
         self.save()

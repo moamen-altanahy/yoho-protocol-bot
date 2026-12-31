@@ -8,10 +8,14 @@
     "connect_timeout": 10
   },
   "auth": {
-    "device_id": "PUT-YOUR-DEVICE-ID",
-    "token": "PUT-YOUR-TOKEN",
+    "mode": "password",
+    "account": "PUT-YOUR-ACCOUNT",
+    "password": "PUT-YOUR-PASSWORD",
+    "device_id": "",
+    "token": "",
     "app_version": "PUT-YOUR-APP-VERSION",
-    "channel": ""
+    "channel": "",
+    "cache_token": true
   },
   "scan": {
     "interval_seconds": 60,
@@ -32,6 +36,20 @@
     "leave_before_next": true,
     "rotate_rooms": true,
     "room_cooldown_seconds": 600
+  },
+  "boxes": {
+    "enabled": true,
+    "interval_seconds": 300,
+    "pages": 1,
+    "page_size": 50,
+    "max_per_cycle": 10,
+    "open_count": 1,
+    "only_types": [],
+    "skip_types": [],
+    "min_count": 1,
+    "open_attempts": 2,
+    "retry_delay_seconds": 3,
+    "cooldown_seconds": 600
   },
   "reconnect": {
     "base_delay": 1,

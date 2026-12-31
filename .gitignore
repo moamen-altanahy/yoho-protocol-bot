@@ -1,5 +1,9 @@
 # local settings, never published
 config.json
+.env
+.env.local
+*.env
+!.env.example
 config.video.json
 state.json
 logs/

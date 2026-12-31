@@ -25,7 +25,7 @@ tools/
 
 ```json
 {"ts":1767...,"conn":1,"dir":"c2s","kind":"frame","opcode":16,"seq":1,"flags":0,
- "len":23,"json":{"deviceId":"…","appVersion":"PUT-YOUR-APP-VERSION"},"b64":"…"}
+ "len":23,"json":{"deviceId":"…","appVersion":"…"},"b64":"…"}
 {"ts":1767...,"conn":1,"dir":"s2c","kind":"raw","len":512,"hex":"…","note":"framing mismatch: …"}
 ```
 
@@ -162,6 +162,16 @@ cp protocol_map.capture.json protocol_map.json
 ومفيش كود بيتغير.
 
 ---
+
+## كابتشر الصناديق / اللوجين بالباسورد
+
+- **الصناديق**: اعمل الجلسة على التطبيق وافتح شاشة الصناديق وافتح صندوق واحد، وسجّل زي العادي.
+  التقرير هيطلّع أوب كودز: قائمة الصناديق + فتح صندوق + أسماء الحقول (`boxId`/`count`/`rewards`...)
+  وقيم الكودات (`box_empty`...). حطّهم في `protocol_map.json` تحت `box_list` / `box_open` / `fields` / `codes`.
+- **اللوجين بالباسورد**: اعمل logout ودخول بالرقم+الباسورد جوه الكابتشر. لو التطبيق بيبعت حقل
+  `account`/`password` (أو أسماء تانية) هتلاقيهم في قسم FIELD MAPPING — غيّر `fields.account` /
+  `fields.password` في الـ map. لو فيه أوب كود مخصوص لباسورد لوجين، سمّيه `login_password` /
+  `login_password_ack` في `opcodes` والبوت هيستخدمه تلقائيًا.
 
 ## أسئلة سريعة
 

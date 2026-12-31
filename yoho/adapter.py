@@ -12,12 +12,14 @@ import itertools
 import json
 import logging
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
 from .config import Config
 from .errors import (
     AuthFailed,
+    BoxDenied,
     ConnectionClosed,
     JoinDenied,
     ProtocolError,
@@ -40,6 +42,10 @@ DEFAULT_OPCODES: dict[str, int] = {
     "room_join_ack": 65,
     "room_leave": 66,
     "room_leave_ack": 67,
+    "box_list": 80,
+    "box_list_ack": 81,
+    "box_open": 82,
+    "box_open_ack": 83,
     "ping": 112,
     "pong": 113,
     "event": 128,
@@ -49,12 +55,25 @@ DEFAULT_OPCODES: dict[str, int] = {
 DEFAULT_FIELDS: dict[str, str] = {
     "device_id": "deviceId",
     "token": "token",
+    "account": "account",
+    "password": "password",
     "app_version": "appVersion",
     "channel": "channel",
     "page": "page",
     "page_size": "pageSize",
     "room_id": "roomId",
     "rooms": "rooms",
+    "box_id": "boxId",
+    "box_type": "boxType",
+    "box_name": "boxName",
+    "boxes": "boxes",
+    "count": "count",
+    "cost": "cost",
+    "balance": "balance",
+    "rewards": "rewards",
+    "reward_id": "rewardId",
+    "reward_name": "rewardName",
+    "reward_count": "rewardCount",
     "code": "code",
     "message": "msg",
     "user_id": "userId",
@@ -63,8 +82,12 @@ DEFAULT_FIELDS: dict[str, str] = {
 DEFAULT_CODES: dict[str, int] = {
     "ok": 0,
     "unauthorized": 401,
+    "insufficient": 402,
     "banned": 403,
+    "rate_limited": 429,
     "room_full": 1001,
+    "box_empty": 1002,
+    "box_locked": 1003,
 }
 
 
@@ -102,6 +125,9 @@ class ProtocolMap:
         except KeyError as exc:
             raise ProtocolError(f"opcode '{name}' is missing from the protocol map") from exc
 
+    def has_op(self, name: str) -> bool:
+        return name in self.opcodes
+
     def f(self, name: str) -> str:
         return self.fields.get(name, name)
 
@@ -130,6 +156,12 @@ class Adapter:
         raise NotImplementedError
 
     async def leave_room(self, room_id: str) -> None:
+        raise NotImplementedError
+
+    async def list_boxes(self, page: int, page_size: int) -> list[dict]:
+        raise NotImplementedError
+
+    async def open_box(self, box_id: str, count: int = 1, box_type: str = "") -> dict:
         raise NotImplementedError
 
     async def ping(self) -> float:
@@ -163,6 +195,9 @@ class DirectAdapter(Adapter):
         self._reader_task: asyncio.Task | None = None
         self.server_info: dict = {}
         self.user_id: str = ""
+        self.device_id: str = (cfg.auth.device_id or "").strip() or f"yoho-{uuid.uuid4().hex[:16]}"
+        self.session_token: str = cfg.auth.token or ""
+        self.auth_mode: str = ""
 
     # ------------------------------------------------------------ lifecycle
     async def open(self) -> None:
@@ -241,41 +276,92 @@ class DirectAdapter(Adapter):
         body = await self._request(
             "hello",
             "hello_ack",
-            device_id=self.cfg.auth.device_id,
+            device_id=self.device_id,
             app_version=self.cfg.auth.app_version,
             channel=self.cfg.auth.channel,
         )
         self.server_info = body
         return body
 
+    def _login_params(self, use_password: bool) -> dict[str, Any]:
+        a = self.cfg.auth
+        params: dict[str, Any] = {
+            "device_id": self.device_id,
+            "app_version": a.app_version,
+            "channel": a.channel,
+        }
+        if use_password:
+            params["account"] = a.account
+            params["password"] = a.password
+        else:
+            params["token"] = self.session_token
+        return params
+
+    async def _login_request(self, use_password: bool) -> dict:
+        op_key, ack_key = "login", "login_ack"
+        if use_password and self.pmap.has_op("login_password"):
+            op_key, ack_key = "login_password", "login_password_ack"
+        return await self._request(op_key, ack_key, **self._login_params(use_password))
+
     async def login(self) -> dict:
-        body = await self._request(
-            "login",
-            "login_ack",
-            device_id=self.cfg.auth.device_id,
-            token=self.cfg.auth.token,
-            app_version=self.cfg.auth.app_version,
-            channel=self.cfg.auth.channel,
-        )
+        a = self.cfg.auth
+        mode = (a.mode or "token").lower()
+        has_credentials = bool(a.account and a.password)
+
+        if mode == "password":
+            use_password = True
+        elif mode == "auto":
+            use_password = not bool(self.session_token)
+        else:
+            use_password = not self.session_token and has_credentials
+
+        if use_password and not has_credentials:
+            raise AuthFailed("password login needs auth.account and auth.password")
+
+        body = await self._login_request(use_password)
         code = body.get(self.pmap.f("code"), self.pmap.codes["ok"])
+
+        # a stale cached token can be rejected -> fall back to the credentials
+        if code != self.pmap.codes["ok"] and not use_password and has_credentials:
+            log_ev(log, "warning", "token login rejected, retrying with account+password", code=code)
+            body = await self._login_request(True)
+            code = body.get(self.pmap.f("code"), self.pmap.codes["ok"])
+            use_password = True
+
         if code != self.pmap.codes["ok"]:
             raise AuthFailed(f"login rejected: code={code} message={body.get(self.pmap.f('message'), '')}")
+
+        self.auth_mode = "password" if use_password else "token"
         self.user_id = str(body.get(self.pmap.f("user_id"), ""))
+
+        token = body.get(self.pmap.f("token"))
+        if token:
+            self.session_token = str(token)
+            if a.cache_token:
+                a.token = self.session_token
         return body
 
     async def list_rooms(self, page: int, page_size: int) -> list[dict]:
         body = await self._request("room_list", "room_list_ack", page=page, page_size=page_size)
-        return self._extract_rooms(body)
+        return self._extract_list(body, "rooms")
 
-    def _extract_rooms(self, body: dict) -> list[dict]:
-        for key in (self.pmap.f("rooms"), "rooms", "list", "items"):
+    def _extract_list(self, body: dict, name: str) -> list[dict]:
+        keys = [self.pmap.f(name), name]
+        if name == "rooms":
+            keys += ["list", "items"]
+        else:
+            keys += ["list", "items", "data"]
+        for key in keys:
             value = body.get(key)
             if isinstance(value, list):
                 return [item for item in value if isinstance(item, dict)]
         nested = body.get("data")
         if isinstance(nested, dict):
-            return self._extract_rooms(nested)
+            return self._extract_list(nested, name)
         return []
+
+    def _extract_rooms(self, body: dict) -> list[dict]:
+        return self._extract_list(body, "rooms")
 
     async def join_room(self, room_id: str) -> dict:
         body = await self._request("room_join", "room_join_ack", room_id=room_id)
@@ -286,6 +372,20 @@ class DirectAdapter(Adapter):
 
     async def leave_room(self, room_id: str) -> None:
         await self._request("room_leave", "room_leave_ack", room_id=room_id)
+
+    async def list_boxes(self, page: int = 1, page_size: int = 50) -> list[dict]:
+        body = await self._request("box_list", "box_list_ack", page=page, page_size=page_size)
+        return self._extract_list(body, "boxes")
+
+    async def open_box(self, box_id: str, count: int = 1, box_type: str = "") -> dict:
+        params: dict[str, Any] = {"box_id": box_id, "count": int(count)}
+        if box_type:
+            params["box_type"] = box_type
+        body = await self._request("box_open", "box_open_ack", **params)
+        code = body.get(self.pmap.f("code"), self.pmap.codes["ok"])
+        if code != self.pmap.codes["ok"]:
+            raise BoxDenied(int(code), str(body.get(self.pmap.f("message"), "")))
+        return body
 
     async def ping(self) -> float:
         seq = next(self._seq)
