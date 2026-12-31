@@ -1,21 +1,21 @@
 {
   "app": "yoho-protocol-bot",
   "available": true,
-  "generatedAt": "2026-12-30T05:48:24+00:00",
-  "commit": "6aad94441ff02a479422b6ece935878dd1c0f885",
-  "runId": "52689458673",
-  "runUrl": "https://github.com/moamen-altanahy/yoho-protocol-bot/actions/runs/52689458673",
+  "generatedAt": "2026-12-31T10:54:09+00:00",
+  "commit": "d7c2187117ab197cdd9730d5d8c216e60e548daa",
+  "runId": "52951545293",
+  "runUrl": "https://github.com/moamen-altanahy/yoho-protocol-bot/actions/runs/52951545293",
   "python": "3.12.16",
   "tests": {
-    "total": 88,
-    "passed": 88,
+    "total": 142,
+    "passed": 142,
     "failed": 0,
     "skipped": 0
   },
   "coverage": {
-    "lines": 69.0,
-    "statements": 2164,
-    "covered": 1485
+    "lines": 72.0,
+    "statements": 2677,
+    "covered": 1935
   },
   "ci_state": {
     "status": "success"
